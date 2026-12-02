@@ -262,7 +262,10 @@ left ordinary (patch.yml only).
   `docs/cookbook/adding-a-package.md:38` and
   `docs/cookbook/adding-a-settings-card.md` §5. The `tsdown.config.ts`
   mirrors the repo's client packages (`clientBundle(import.meta.dirname,
-  ['lib/types/index.js'])`) — the preset itself lives at
+  ['src/index.js'])` — the host entry, since the host is hand-written
+  JS and `tsc` emits nothing for it under `lib/types/`; the old
+  `['lib/types/index.js']` entry made `tsdown` fail with
+  `UNRESOLVED_ENTRY`) — the preset itself lives at
   `packages/client/tsdown.client.ts` and is not published, so that
   import resolves only once the package is vendored into the repo
   tree (or the preset is reproduced for a standalone build).

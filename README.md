@@ -183,10 +183,13 @@ standing in for the Loader's volatile commit on a web edit.
   lazy-factory via `window.__ModuleLoader__.load`, externals as
   `require`) and `lib/index.js` (host); the emitted client registers
   `plugins.row.config` under `dsh-auto-resume#auto-resume` (verified
-  by reading the emitted `lib/client.js`). `lib/` is built output, not
-  committed — rebuild with `npm run bundle` once the package is vendored
-  into the repo tree (the checked-in `tsdown.config.ts` imports the
-  preset as `../tsdown.client.ts`, which only resolves there).
+  by reading the emitted `lib/client.js`). `lib/` is built output and
+  is committed on purpose — GitHub installs have no build step, so the
+  repo must ship `lib/client.js` or the settings UI never loads.
+  Rebuild with the DSH checkout's `tsdown` binary after changing
+  `src/` (vendored under `packages/client/`, or a probe config — see
+  DESIGN.md §7) and commit the result; `npm run bundle` does not work
+  standalone.
 - `oxlint src/ test/`: **0 warnings, 0 errors**.
 - Client typecheck (`tsc -p tsconfig.client.json`, paths into the
   harness repo): **0 errors in this package's files, 623 errors all in
