@@ -16,14 +16,13 @@
  *    an exhausted notice for the user to handle.
  *
  * The notice is visible in the conversation on purpose: it is a normal
- * user-role message with `source: { kind: 'auto-resume', form: 'notice' }`,
- * the same shape loop-rescue uses for its resume messages. The v1 draft of
- * this plugin sent a stealth empty retry message instead; that is gone —
- * a visible "continue" in the conversation is accepted, and the notice
- * also tells the model what happened, which an empty message cannot.
+ * user-role message with `source: { kind: 'auto-resume', form: 'notice' }`.
+ * An empty message could not tell the model what happened, so the notice
+ * form is used instead — a visible "continue" in the conversation is
+ * accepted, and the notice also tells the model what happened.
  *
- * Do not confuse the trigger with loop-rescue's: this plugin has no
- * repetition detector. It only fires on `max-tokens` turn ends.
+ * This plugin has no repetition detector: it only fires on `max-tokens`
+ * turn ends.
  *
  * @module dsh-auto-resume
  */
@@ -38,15 +37,20 @@ export const name = 'auto-resume'
 export const inject = ['agents']
 
 export const Config = z.object({
-  mode: z.union(['rescue', 'observe']).default('rescue')
+  // The six fields the Plugins page edits are `volatile`: the settings
+  // service owns their durable storage (the profile's cordis.patch.yml
+  // row, written by DSH core, not by this plugin) and a web edit reaches
+  // the running fiber live — see DESIGN.md §7. `language` stays ordinary
+  // (patch.yml only), so changing it restarts the fiber.
+  mode: z.union(['rescue', 'observe']).default('rescue').volatile()
     .description('rescue: auto-resume on max-tokens; observe: log only'),
-  maxConsecutiveRescues: z.natural().min(1).default(3)
+  maxConsecutiveRescues: z.natural().min(1).default(3).volatile()
     .description('Consecutive auto-resume cap; one normal turn or real user message resets it'),
-  skipEmptyTurns: z.boolean().default(true)
+  skipEmptyTurns: z.boolean().default(true).volatile()
     .description('Never resume a truncated turn with no assistant text and no tool calls'),
-  retryTemperature: z.number().min(0).max(2).description('temperature to use for resume requests; unset means unchanged'),
-  retryReasoningEffort: z.string().description('Reasoning effort ID to use for resume requests (e.g. low); unset means unchanged'),
-  retryRequests: z.natural().default(1).description('How many requests after a resume use the parameters above'),
+  retryTemperature: z.number().min(0).max(2).volatile().description('temperature to use for resume requests; unset means unchanged'),
+  retryReasoningEffort: z.string().volatile().description('Reasoning effort ID to use for resume requests (e.g. low); unset means unchanged'),
+  retryRequests: z.natural().default(1).volatile().description('How many requests after a resume use the parameters above'),
   language: z.union(['auto', 'zh', 'en']).default('auto').description('Prompt language; auto follows the UI, default English'),
 })
 
@@ -143,7 +147,9 @@ export function apply(ctx, config) {
     void Promise.resolve(idle).then(() => {
       if (state.generation !== generation) return
       if (hasQueuedInput(agent.inbox)) return
-      if (state.consecutive >= config.maxConsecutiveRescues) return
+      // Volatile fields are read here, at use time, so a web edit lands
+      // live without a restart (see DESIGN.md §7).
+      if (state.consecutive >= config.maxConsecutiveRescues.get()) return
       try {
         agent.followup(message)
       } catch (error) {
@@ -152,7 +158,7 @@ export function apply(ctx, config) {
       }
       // The streak only advances on a followup that was actually accepted.
       state.consecutive++
-      state.overrides = config.retryRequests
+      state.overrides = config.retryRequests.get()
       ctx.logger.debug('auto-resume: resumed after max-tokens cut')
     }).catch((error) => {
       ctx.logger.warn(`auto-resume: resume failed: ${String(error)}`)
@@ -188,21 +194,21 @@ export function apply(ctx, config) {
       return
     }
     const s = strings(lang())
-    if (config.mode === 'observe') {
+    if (config.mode.get() === 'observe') {
       ctx.logger.warn(`auto-resume: turn ${event.data.turn} ended max-tokens (observe mode; not resuming)`)
       return
     }
-    if (state.consecutive >= config.maxConsecutiveRescues) {
+    if (state.consecutive >= config.maxConsecutiveRescues.get()) {
       ctx.logger.warn(`auto-resume: ${state.consecutive} consecutive resumes; auto-resume paused`)
       agent.inject?.(notice(s.exhausted(state.consecutive), s.exhaustedSummary(state.consecutive)))
       return
     }
-    if (config.skipEmptyTurns && !turnProducedVisibleOutput(session, event.data.turn)) {
+    if (config.skipEmptyTurns.get() && !turnProducedVisibleOutput(session, event.data.turn)) {
       ctx.logger.warn(`auto-resume: turn ${event.data.turn} produced no visible output; not resuming`)
       return
     }
     scheduleFollowup(agent, state,
-      notice(s.resume(), s.resumeSummary(state.consecutive + 1, config.maxConsecutiveRescues)))
+      notice(s.resume(), s.resumeSummary(state.consecutive + 1, config.maxConsecutiveRescues.get())))
   }
 
   ctx.on('session/event', (session, event) => {
@@ -222,8 +228,12 @@ export function apply(ctx, config) {
     if (state === undefined || state.overrides <= 0) return resolved
     state.overrides--
     const patch = {}
-    if (config.retryTemperature !== undefined) patch.temperature = config.retryTemperature
-    if (config.retryReasoningEffort) patch.reasoningEffort = config.retryReasoningEffort
+    // Volatile reads at use time: a web edit changes the next resume
+    // request without a restart.
+    const temperature = config.retryTemperature.get()
+    if (temperature !== undefined) patch.temperature = temperature
+    const effort = config.retryReasoningEffort.get()
+    if (effort) patch.reasoningEffort = effort
     return Object.keys(patch).length === 0 ? resolved : { ...resolved, ...patch }
   })
 }

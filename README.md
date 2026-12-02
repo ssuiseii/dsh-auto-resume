@@ -1,24 +1,23 @@
-# dsh-auto-resume — DRAFT (v2)
+# dsh-auto-resume
 
 Auto-resume on `max-tokens`: when a turn is cut off at the output-token
 ceiling, this host plugin automatically sends the agent back to work with
 a **visible notice message** in the conversation — no "continue" text from
-the user is needed, and no stealth empty message either.
+the user is needed.
 
-**Status: DRAFT. Not installed anywhere.** No changes were made to the
-DeepSeek Harness clone, to any live deployment, or to any
-`cordis.patch.yml`. See [DESIGN.md](DESIGN.md) for the mechanism and the
-evidence behind it.
+The six Config fields are also editable from the DSH web UI: the package
+ships a client face (a settings page on the Plugins page). See
+[Settings UI](#settings-ui-plugins-page) below and DESIGN.md §7 for the
+verified persistence and live-apply behaviour.
 
-## v1 → v2: what changed
+## Design: a visible notice, not an empty message
 
-The v1 draft (TypeScript `Service`, empty retry followup) is superseded.
-A visible "continue" in the conversation is fine — so v2 follows the
-`dsh-loop-rescue` design instead: plain JavaScript, `name` / `inject` /
-`Config` / `apply`, and the resume is a **notice message** (`source:
-{ kind: 'auto-resume', form: 'notice' }`) that appears in the chat and
-tells the model its previous output was cut off and to continue from the
-last real progress. An empty message cannot say that.
+The resume is a notice message (`source: { kind: 'auto-resume', form:
+'notice' }`) that appears in the chat and tells the model its previous
+output was cut off and to continue from the last real progress. An empty
+message cannot say what happened, so the model would resume only from
+history. A visible "continue" in the conversation is accepted — the
+notice is that continue, written by the plugin instead of the user.
 
 ## How it works
 
@@ -40,32 +39,69 @@ last real progress. An empty message cannot say that.
 |---|---|---|
 | `mode` | `rescue` | `rescue`: auto-resume on max-tokens. `observe`: log only, never follow up. |
 | `maxConsecutiveRescues` | `3` | Max consecutive auto-resumes per session. Resets when a turn ends `completed` / `error` / `aborted`, or when the user sends a real (non-empty) message. After the cap, the plugin injects an exhausted notice and stops. |
-| `skipEmptyTurns` | `true` | Never auto-resume a truncated turn that produced no visible output at all (no assistant text, no tool calls). Such a turn is pure wasted thinking; resuming it just burns another output budget. |
+| `skipEmptyTurns` | `true` | Never auto-resume a truncated turn that produced no visible output at all (no assistant text, no tool calls). Such a turn is pure reasoning with nothing visible to continue from; resuming it just burns another output budget. |
 | `retryTemperature` | — (unset) | Temperature to use for resume requests; unset means unchanged. |
 | `retryReasoningEffort` | — (unset) | Reasoning effort ID to use for resume requests (e.g. `low`); unset means unchanged. |
 | `retryRequests` | `1` | How many requests after a resume use the sampling parameters above. |
 | `language` | `auto` | Prompt language; `auto` follows the UI, default English. |
 
-Why these guards exist — live evidence from a real session (turns 1–6
-all `max-tokens`): turns 5 and 6 each burned a full 48,000 output tokens
-on reasoning alone, 0 text, 0 tool calls, then got cut again; the session
-eventually died on QUOTA (credits exhausted). Without the cap and the
-empty-turn guard, auto-resume would automate exactly that waste.
+Why these guards exist:
+
+- **Cap (default 3):** without it, a turn that keeps truncating would
+  resume itself indefinitely until the provider's quota runs out.
+- **Skip-empty-turn guard (default on):** a reasoning-only truncated
+  turn produced nothing visible to continue from, so a resume would
+  spend a full output budget on more reasoning before being cut again.
+- **The notice fixes the resume, not the token burn:** how much budget
+  reasoning consumes is a sampling choice, not a resume mechanism —
+  see the recommendation below.
 
 ## Recommendation: try `retryReasoningEffort: low`
 
-The plugin fixes the resume; it does **not** fix the token waste. In the
-live session the binding cap was 48,000 output tokens per response, and
-reasoning at effort `max`/`high` ate nearly all of it before the model
-could act. Valid effort IDs for the official DeepSeek provider are
-`off` | `low` | `high` | `max`
+The plugin fixes the resume; it does **not** fix the token waste.
+Reasoning can consume most of the per-response output budget before the
+model produces text or tool calls. Valid effort IDs for the official
+DeepSeek provider are `off` | `low` | `high` | `max`
 (`packages/llm/llm-deepseek/src/config.ts:101`,
 `serialize.ts:147-148`); other providers define their own IDs, so check
 the provider's catalog. Recommendation, not a default: set
 `retryReasoningEffort: low` so the resume requests spend their budget on
 text and tool calls instead of re-thinking at full length.
 
-## Install (for later — DO NOT apply yet)
+## Settings UI (Plugins page)
+
+Once the package is installed, the six fields above (everything except
+`language`) are editable in the web UI — no `cordis.patch.yml` edit
+needed:
+
+**Plugins → dsh-auto-resume → Configure.** The row opens a settings
+page with one control per field and a Save button; only a save writes.
+Leaving the page drops staged edits. A field left blank (or reset)
+falls back to its default.
+
+Persistence and live-apply were verified against DeepSeek Harness
+`dsh-v0.2.3-alpha.3` (full citations in DESIGN.md §7):
+
+- **(a) Persistence — yes, edits land in `cordis.patch.yml`.** The
+  web form writes through DSH's own settings service, which rewrites
+  the profile's `cordis.patch.yml` atomically and reconciles the
+  Loader. The plugin itself never touches the file — it only declares
+  the fields `volatile()` in its Config schema.
+- **(b) Live-apply — yes, for the six fields, no restart.** A
+  config-only change to volatile fields commits the new values into
+  the running fiber in place (`loader/volatile-update`); the host
+  reads them via `.get()` at each use, so the next truncated turn
+  already uses the edited values. A non-volatile field (`language`)
+  still needs a patch.yml edit and a fiber restart.
+
+Controls are text inputs — the shared settings-field component is
+text-only, and the repo has no boolean/select field helper. So `mode`
+takes `rescue` / `observe` and `skipEmptyTurns` takes `true` /
+`false` as text (the hints say so); anything else is rejected and
+blocks the save instead of being written. The three number fields
+take a number, `retryReasoningEffort` takes a free string.
+
+## Install
 
 This package ships its own bundle patch. Add the row to the web
 composition's profile, e.g. in
@@ -89,15 +125,18 @@ With overrides:
         retryReasoningEffort: low  # cheaper resume requests; unset means unchanged
 ```
 
-Then rebuild/redeploy the deployment that serves the profile. To stop
-auto-resume without uninstalling, set `mode: observe` (or remove the
-row). A client indicator + stop control (turnTail slot) is a known
+Then rebuild/redeploy the deployment that serves the profile. The
+client face ships in the same package (`./client` export + `dsh.client`
+manifest in package.json) and is served automatically once the package
+is installed — no extra row or install step for the settings page. To
+stop auto-resume without uninstalling, set `mode: observe` (or remove
+the row). A client indicator + stop control (turnTail slot) is a known
 follow-up, not included here.
 
 ## Tests
 
-`npm install` (dev dependencies only, for the fake harness) then
-`npm test` — `node --test`, 10 tests, all passing:
+`npm install` (dev dependencies only) then `npm test` — `node --test`,
+16 tests, all passing:
 
 - max-tokens turn/end schedules a visible notice followup after idle
 - cap of 3: the 4th max-tokens turn injects the exhausted notice
@@ -108,33 +147,57 @@ follow-up, not included here.
 - queued user input before idle discards the pending resume
 - completed turn and real user message each reset the consecutive count
 - resume requests use `retryTemperature` / `retryReasoningEffort`, once
+- (client face) mode and boolean field specs: format/parse round-trips,
+  invalid drafts rejected
+- (client face) live volatile reads: flipping `mode`, raising the cap,
+  flipping `skipEmptyTurns`, and clearing `retryTemperature` between
+  turns each change the next turn's behaviour with no restart
 
-The tests use a fake `ctx`/`agent` harness mirroring
-`dsh-loop-rescue`'s `test/plugin.spec.mjs`; they prove the plugin's own
-scheduling and guards, not a live deployment.
+The tests use a fake `ctx`/`agent` harness; they prove the plugin's own
+scheduling and guards, not a live deployment. The field-spec tests
+import `src/client/field-specs.ts` directly (node 24 type stripping);
+the live-read tests apply the host with duck-typed Volatile refs
+standing in for the Loader's volatile commit on a web edit.
 
 ## What is still unproven
 
 - **End-to-end in a live deployment**: the plugin loaded via a profile
-  row, firing on a real truncated turn, has not run.
+  row, firing on a real truncated turn, has not run — and neither has
+  the settings page rendering in the real web client or the
+  edit → save → apply round trip.
 - **Provider acceptance**: the notice is an ordinary user text message,
   so any provider accepts it; what the model does with it depends on the
   model, not on this plugin.
 - **Live-model continue-vs-repeat**: the resume works from history (the
   truncated output is already there); whether the model continues vs
-  re-derives depends on the model. Live evidence says it continues the
-  same plan, but does not resume truncated reasoning mid-sentence — see
-  DESIGN.md.
+  re-derives depends on the model.
 
-## Verification done on this draft
+## Verification
 
-- `node --test test/*.spec.mjs`: **10 tests, 10 pass, 0 fail**.
+- `node --test test/*.spec.mjs`: **16 tests, 16 pass, 0 fail**.
 - `node -e "import('./src/index.js')"` loads cleanly; only the named
   exports `name` / `inject` / `Config` / `apply` are present — no
   default export, per the repo rule (see DESIGN.md §6).
-- The reference plugin's own suite (`dsh-loop-rescue-en`, `npm test`)
-  was run as a baseline: 24/24 pass, confirming the fake-harness
-  pattern this draft mirrors.
+- **Client bundle built with the repo's own preset**: `tsdown` with
+  `packages/client/tsdown.client.ts` emits `lib/client.js` (CJS
+  lazy-factory via `window.__ModuleLoader__.load`, externals as
+  `require`) and `lib/index.js` (host); the emitted client registers
+  `plugins.row.config` under `dsh-auto-resume#auto-resume` (verified
+  by reading the emitted `lib/client.js`). `lib/` is built output, not
+  committed — rebuild with `npm run bundle` once the package is vendored
+  into the repo tree (the checked-in `tsdown.config.ts` imports the
+  preset as `../tsdown.client.ts`, which only resolves there).
+- `oxlint src/ test/`: **0 warnings, 0 errors**.
+- Client typecheck (`tsc -p tsconfig.client.json`, paths into the
+  harness repo): **0 errors in this package's files, 623 errors all in
+  repo sources** — the repo's own client packages cannot typecheck
+  outside the repo tree because their referenced `lib/types` outputs
+  are only produced by a repo build. So the typecheck proves this package's
+  files are syntactically consistent, but their imports resolve to
+  `any` through the unbuilt references — it is weak evidence. The
+  stronger checks are the preset bundle above and the line-by-line
+  mirror of the repo's own settings-page code (DESIGN.md §7).
 - Not verified: loading through the real Cordis loader / a profile row,
-  `tsdown` build, workspace constraints, and any runtime behaviour —
-  all require vendoring the package into the repo first.
+  workspace constraints, and any runtime behaviour — all require
+  vendoring the package into the repo first; and the real web rendering
+  and edit→apply path require a live deployment.

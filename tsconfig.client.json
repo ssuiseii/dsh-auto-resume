@@ -1,0 +1,31 @@
+/**
+ * Typecheck for the client face only (no emit; the bundle is produced by
+ * tsdown, see tsdown.config.ts).
+ *
+ * Paths resolve the client packages against a DeepSeek Harness checkout at
+ * ../deepseek-harness — this package is typechecked, not built, in this
+ * folder. When the package is vendored into the repo tree this file is
+ * replaced by the repo's own tsconfig.client.json (extends
+ * tsconfig.base.client.json, project references).
+ */
+{
+  "extends": "../deepseek-harness/tsconfig.base.client.json",
+  "compilerOptions": {
+    "composite": false,
+    "noEmit": true,
+    "types": ["client-build-environment", "client-assets", "react", "react-dom"],
+    "paths": {
+      "@deepseek-ai/cordis": ["../deepseek-harness/vendor/cordis/src/index.ts"],
+      "@deepseek-ai/dsh-client-locale/client": ["../deepseek-harness/packages/client/locale/src/client/index.ts"],
+      "@deepseek-ai/dsh-client-ui-settings/client": ["../deepseek-harness/packages/client/ui-settings/src/client/index.ts"],
+      "@deepseek-ai/dsh-client-ui-plugin-manager/client": ["../deepseek-harness/packages/client/ui-plugin-manager/src/client/index.ts"],
+      "@deepseek-ai/dsh-client-ui-renderer/client": ["../deepseek-harness/packages/client/ui-renderer/src/client/index.ts"],
+      "@deepseek-ai/dsh-client-ui-slots/client": ["../deepseek-harness/packages/client/ui-slots/src/client/index.ts"],
+      "@deepseek-ai/dsh-client-ui-primitives/client": ["../deepseek-harness/packages/client/ui-primitives/src/client/index.ts"],
+      "@deepseek-ai/dsh-client-store": ["../deepseek-harness/packages/client/store/src/index.ts"],
+      "react": ["../deepseek-harness/packages/client/ui-settings-agent-loop/node_modules/react"],
+      "react/jsx-runtime": ["../deepseek-harness/packages/client/ui-settings-agent-loop/node_modules/react/jsx-runtime.js"]
+    }
+  },
+  "include": ["src/client"]
+}
