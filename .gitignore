@@ -1,8 +1,10 @@
 node_modules/
 .DS_Store
 
-# Built output (rebuild with `npm run bundle` after vendoring)
-lib/
-
 # tsc incremental build info (typecheck only, no emit)
 *.tsbuildinfo
+
+# NOTE: lib/ is intentionally committed, not ignored. The built client
+# bundle (lib/client.js) is the settings UI, and GitHub installs have no
+# build step, so the repo must ship it. Rebuild with the DSH checkout's
+# tsdown (see README) after changing src/, and commit the result.
