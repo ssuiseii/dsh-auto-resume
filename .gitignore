@@ -1,2 +1,8 @@
 node_modules/
 .DS_Store
+
+# Built output (rebuild with `npm run bundle` after vendoring)
+lib/
+
+# tsc incremental build info (typecheck only, no emit)
+*.tsbuildinfo
