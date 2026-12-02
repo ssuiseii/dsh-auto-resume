@@ -1,0 +1,16 @@
+# dsh-auto-resume bundle patch: mount it with the default config.
+# Do not run this alongside another plugin that auto-resumes max-tokens turns.
+#
+# Override in the profile as needed, e.g.:
+#
+#   - set:
+#       - id: auto-resume
+#         config:
+#           mode: rescue            # rescue | observe
+#           maxConsecutiveRescues: 3
+#           skipEmptyTurns: true
+#           retryReasoningEffort: low  # cheaper resume requests; unset means unchanged
+
+- insert:
+    - id: auto-resume
+      name: 'dsh-auto-resume'

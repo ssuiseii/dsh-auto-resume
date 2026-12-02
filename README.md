@@ -1,0 +1,140 @@
+# dsh-auto-resume — DRAFT (v2)
+
+Auto-resume on `max-tokens`: when a turn is cut off at the output-token
+ceiling, this host plugin automatically sends the agent back to work with
+a **visible notice message** in the conversation — no "continue" text from
+the user is needed, and no stealth empty message either.
+
+**Status: DRAFT. Not installed anywhere.** No changes were made to the
+DeepSeek Harness clone, to any live deployment, or to any
+`cordis.patch.yml`. See [DESIGN.md](DESIGN.md) for the mechanism and the
+evidence behind it.
+
+## v1 → v2: what changed
+
+The v1 draft (TypeScript `Service`, empty retry followup) is superseded.
+A visible "continue" in the conversation is fine — so v2 follows the
+`dsh-loop-rescue` design instead: plain JavaScript, `name` / `inject` /
+`Config` / `apply`, and the resume is a **notice message** (`source:
+{ kind: 'auto-resume', form: 'notice' }`) that appears in the chat and
+tells the model its previous output was cut off and to continue from the
+last real progress. An empty message cannot say that.
+
+## How it works
+
+1. The plugin subscribes to `session/event` (global) and watches for
+   `turn/end` with `reason.kind === 'max-tokens'`.
+2. It checks the guards below. If they pass, it obtains
+   `agent.whenIdle()` — the promise resolves only once the driver has
+   really gone idle after the turn ended.
+3. On idle it calls `agent.followup()` with the notice message. A
+   generation counter discards the resume if a new turn started
+   meanwhile, and a queued-input check discards it if the user already
+   has a message waiting.
+4. The agent opens a new turn whose request carries the truncated
+   assistant message as history, plus the notice as its trailing message.
+
+## Guards (all configurable)
+
+| Config | Default | What it does |
+|---|---|---|
+| `mode` | `rescue` | `rescue`: auto-resume on max-tokens. `observe`: log only, never follow up. |
+| `maxConsecutiveRescues` | `3` | Max consecutive auto-resumes per session. Resets when a turn ends `completed` / `error` / `aborted`, or when the user sends a real (non-empty) message. After the cap, the plugin injects an exhausted notice and stops. |
+| `skipEmptyTurns` | `true` | Never auto-resume a truncated turn that produced no visible output at all (no assistant text, no tool calls). Such a turn is pure wasted thinking; resuming it just burns another output budget. |
+| `retryTemperature` | — (unset) | Temperature to use for resume requests; unset means unchanged. |
+| `retryReasoningEffort` | — (unset) | Reasoning effort ID to use for resume requests (e.g. `low`); unset means unchanged. |
+| `retryRequests` | `1` | How many requests after a resume use the sampling parameters above. |
+| `language` | `auto` | Prompt language; `auto` follows the UI, default English. |
+
+Why these guards exist — live evidence from a real session (turns 1–6
+all `max-tokens`): turns 5 and 6 each burned a full 48,000 output tokens
+on reasoning alone, 0 text, 0 tool calls, then got cut again; the session
+eventually died on QUOTA (credits exhausted). Without the cap and the
+empty-turn guard, auto-resume would automate exactly that waste.
+
+## Recommendation: try `retryReasoningEffort: low`
+
+The plugin fixes the resume; it does **not** fix the token waste. In the
+live session the binding cap was 48,000 output tokens per response, and
+reasoning at effort `max`/`high` ate nearly all of it before the model
+could act. Valid effort IDs for the official DeepSeek provider are
+`off` | `low` | `high` | `max`
+(`packages/llm/llm-deepseek/src/config.ts:101`,
+`serialize.ts:147-148`); other providers define their own IDs, so check
+the provider's catalog. Recommendation, not a default: set
+`retryReasoningEffort: low` so the resume requests spend their budget on
+text and tool calls instead of re-thinking at full length.
+
+## Install (for later — DO NOT apply yet)
+
+This package ships its own bundle patch. Add the row to the web
+composition's profile, e.g. in
+`packages/bundle/web-app/cordis.patch.yml`:
+
+```yaml
+- insert:
+    - id: auto-resume
+      name: 'dsh-auto-resume'
+```
+
+With overrides:
+
+```yaml
+- set:
+    - id: auto-resume
+      config:
+        mode: rescue            # rescue | observe
+        maxConsecutiveRescues: 3
+        skipEmptyTurns: true
+        retryReasoningEffort: low  # cheaper resume requests; unset means unchanged
+```
+
+Then rebuild/redeploy the deployment that serves the profile. To stop
+auto-resume without uninstalling, set `mode: observe` (or remove the
+row). A client indicator + stop control (turnTail slot) is a known
+follow-up, not included here.
+
+## Tests
+
+`npm install` (dev dependencies only, for the fake harness) then
+`npm test` — `node --test`, 10 tests, all passing:
+
+- max-tokens turn/end schedules a visible notice followup after idle
+- cap of 3: the 4th max-tokens turn injects the exhausted notice
+- reasoning-only truncated turn skipped when `skipEmptyTurns` is true
+  (and resumed when it is false)
+- `observe` mode sends nothing
+- new turn starting before idle discards the pending resume
+- queued user input before idle discards the pending resume
+- completed turn and real user message each reset the consecutive count
+- resume requests use `retryTemperature` / `retryReasoningEffort`, once
+
+The tests use a fake `ctx`/`agent` harness mirroring
+`dsh-loop-rescue`'s `test/plugin.spec.mjs`; they prove the plugin's own
+scheduling and guards, not a live deployment.
+
+## What is still unproven
+
+- **End-to-end in a live deployment**: the plugin loaded via a profile
+  row, firing on a real truncated turn, has not run.
+- **Provider acceptance**: the notice is an ordinary user text message,
+  so any provider accepts it; what the model does with it depends on the
+  model, not on this plugin.
+- **Live-model continue-vs-repeat**: the resume works from history (the
+  truncated output is already there); whether the model continues vs
+  re-derives depends on the model. Live evidence says it continues the
+  same plan, but does not resume truncated reasoning mid-sentence — see
+  DESIGN.md.
+
+## Verification done on this draft
+
+- `node --test test/*.spec.mjs`: **10 tests, 10 pass, 0 fail**.
+- `node -e "import('./src/index.js')"` loads cleanly; only the named
+  exports `name` / `inject` / `Config` / `apply` are present — no
+  default export, per the repo rule (see DESIGN.md §6).
+- The reference plugin's own suite (`dsh-loop-rescue-en`, `npm test`)
+  was run as a baseline: 24/24 pass, confirming the fake-harness
+  pattern this draft mirrors.
+- Not verified: loading through the real Cordis loader / a profile row,
+  `tsdown` build, workspace constraints, and any runtime behaviour —
+  all require vendoring the package into the repo first.
