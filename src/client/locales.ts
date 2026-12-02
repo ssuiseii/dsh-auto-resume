@@ -42,8 +42,7 @@ export const en: Record<AutoResumeSettingsLocaleKey, string> = {
 }
 
 /**
- * Simplified Chinese copy. Mirrors the English copy for now (the same
- * stand-in the loop-rescue reference plugin uses); proper zh copy is a
+ * Simplified Chinese copy. Mirrors the English copy for now; proper zh copy is a
  * follow-up, not a blocker for the draft.
  */
 export const zh: Record<AutoResumeSettingsLocaleKey, string> = { ...en }

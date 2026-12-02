@@ -85,8 +85,7 @@ function hasQueuedInput(inbox) {
 /**
  * Whether the truncated turn left anything worth resuming from: at least
  * one assistant text block with non-empty text, one tool-call block, or
- * one dispatched `tool/call`. Reasoning-only steps (the 48k-token
- * thinking-only cuts in the live log) produce none of these. When the
+ * one dispatched `tool/call`. Reasoning-only steps produce none of these. When the
  * session cannot be read, assume visible output so a missing reader never
  * blocks the core function; the guard is an optimisation, not the trigger.
  * @param {any} session

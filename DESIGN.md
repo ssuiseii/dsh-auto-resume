@@ -1,6 +1,7 @@
 # DESIGN — dsh-auto-resume
 
-Design model: `dsh-loop-rescue` (github.com/citydirector/dsh-loop-rescue).
+A standalone plugin for DeepSeek Harness; it installs as one row in
+`cordis.patch.yml` and needs no fork of the harness.
 
 ## Design choice: a visible notice, not an empty message
 
